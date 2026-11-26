@@ -510,8 +510,68 @@ function get447Snapshot(){
  }
  return snap;
 }
+function dedup691Plan(snapshot){
+ const norm=v=>String(v||"").normalize("NFKC").trim().replace(/\s+/g," ").toLowerCase();
+ const groups=new Map(), remap=new Map();
+ const rank=x=>(x.status==="mastered"?1000:x.status==="learning"?100:0)+(Number(x.stage)||0);
+ for(const x of snapshot.state.items){
+  const key=JSON.stringify([norm(x.en),norm(x.cn)]);
+  if(!norm(x.en)||!norm(x.cn))continue;
+  if(!groups.has(key))groups.set(key,[]);
+  groups.get(key).push(x);
+ }
+ const removed=new Set();
+ for(const g of groups.values()){
+  if(g.length<2)continue;
+  g.sort((a,b)=>rank(b)-rank(a));
+  for(const x of g.slice(1)){if(String(x.id)===String(g[0].id))continue;removed.add(x);remap.set(String(x.id),g[0].id)}
+ }
+ const mapId=id=>remap.get(String(id))??id;
+ const mapIds=ids=>[...new Set(ids.map(mapId))];
+ snapshot.state.items=snapshot.state.items.filter(x=>!removed.has(x));
+ for(const [k,v] of Object.entries(snapshot.meta||{})){
+  try{
+   const a=JSON.parse(v);
+   if(k.startsWith("speak_it_daily_")&&Array.isArray(a))snapshot.meta[k]=JSON.stringify(mapIds(a));
+   if(k==="speak_it_active_session"&&a){
+    for(const key of Object.keys(a))if(/Ids$/.test(key)&&Array.isArray(a[key]))a[key]=mapIds(a[key]);
+    const answers={};for(const [id,val] of Object.entries(a.recallAnswers||{})){const n=String(mapId(id));if(!answers[n]||val.grade===false)answers[n]=val}
+    a.recallAnswers=answers;a.reinforceIndex=0;snapshot.meta[k]=JSON.stringify(a);
+   }
+  }catch(e){}
+ }
+ return removed.size;
+}
+async function dedup691(){
+ if(!cloudReady||!currentUser||String(currentUser.email||"").toLowerCase()!==REPAIR_B)return;
+ const userId=currentUser.id;
+ if(hasActiveSession())return alert("请先完成当前学习或复习，再清理重复词，以免影响进度。");
+ const btn=$("dedup691Btn");btn.disabled=true;
+ try{
+  clearTimeout(cloudTimer);
+  const {data,error}=await supabaseClient.from("speak_it_user_data").select("data,updated_at").eq("user_id",userId).single();
+  if(error)throw error;
+  if(!currentUser||currentUser.id!==userId)return;
+  const original=data.data;
+  if(!original||!original.state||!Array.isArray(original.state.items))throw Error("无法读取词书");
+  if(original.meta&&original.meta.speak_it_active_session)return alert("云端还有未完成学习，请先完成。");
+  const next=JSON.parse(JSON.stringify(original));
+  const count=dedup691Plan(next);
+  if(!count)return alert("没有发现英文和中文均一致的重复词。");
+  if(!confirm("发现 "+count+" 条重复记录。保留学习进度较高的词，清理后剩余 "+next.state.items.length+" 条。确认清理？"))return;
+  localStorage.setItem("speak_it_691_dedup_backup_"+Date.now(),JSON.stringify(original));
+  if(!currentUser||currentUser.id!==userId)return;
+  const result=await supabaseClient.from("speak_it_user_data").update({data:next,updated_at:new Date().toISOString()}).eq("user_id",userId).eq("updated_at",data.updated_at).select("user_id");
+  if(result.error||!result.data||result.data.length!==1)throw Error("云端资料已变化或写入失败，请刷新后重试");
+  if(!currentUser||currentUser.id!==userId)return;
+  applyCloudSnapshot(next);renderAll();
+  alert("云端已清理 "+count+" 条重复记录。其他设备请关闭旧页面后重新打开。");
+ }catch(e){alert("清理未确认成功："+e.message)}finally{btn.disabled=false}
+}
 function renderAccountRepair(){
  const box=$("accountRepairBox"),txt=$("accountRepairText"),btn=$("accountRepairBtn");
+ if(box&&!$("dedup691Btn")){const b=document.createElement("button");b.id="dedup691Btn";b.className="secondary";b.textContent="筛选并清理重复单词";b.onclick=dedup691;box.parentNode.insertBefore(b,box);}
+ if($("dedup691Btn"))$("dedup691Btn").style.display=currentUser&&String(currentUser.email||"").toLowerCase()===REPAIR_B?"block":"none";
  if(!box||!currentUser){if(box)box.style.display="none";return}
  const email=(currentUser.email||"").toLowerCase();
  if(email!==REPAIR_A&&email!==REPAIR_B){box.style.display="none";if($("accountWipeBox"))$("accountWipeBox").style.display="none";return}
