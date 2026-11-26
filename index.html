@@ -545,7 +545,7 @@ function dedup691Plan(snapshot){
 async function dedup691(){
  if(!cloudReady||!currentUser||String(currentUser.email||"").toLowerCase()!==REPAIR_B)return;
  const userId=currentUser.id;
- if(hasActiveSession())return alert("请先完成当前学习或复习，再清理重复词，以免影响进度。");
+
  const btn=$("dedup691Btn");btn.disabled=true;
  try{
   clearTimeout(cloudTimer);
@@ -554,8 +554,10 @@ async function dedup691(){
   if(!currentUser||currentUser.id!==userId)return;
   const original=data.data;
   if(!original||!original.state||!Array.isArray(original.state.items))throw Error("无法读取词书");
-  if(original.meta&&original.meta.speak_it_active_session)return alert("云端还有未完成学习，请先完成。");
+
   const next=JSON.parse(JSON.stringify(original));
+  const localSession=localStorage.getItem("speak_it_active_session");
+  if(localSession){next.meta=next.meta||{};next.meta.speak_it_active_session=localSession;}
   const count=dedup691Plan(next);
   if(!count)return alert("没有发现英文和中文均一致的重复词。");
   if(!confirm("发现 "+count+" 条重复记录。保留学习进度较高的词，清理后剩余 "+next.state.items.length+" 条。确认清理？"))return;
